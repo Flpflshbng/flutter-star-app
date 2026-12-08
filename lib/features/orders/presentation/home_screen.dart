@@ -27,14 +27,45 @@ final selectedStatusFilterProvider =
   StatusFilterNotifier.new,
 );
 
+class SearchQueryNotifier extends Notifier<String> {
+  @override
+  String build() => '';
+
+  void setQuery(String value) => state = value;
+}
+
+final orderSearchQueryProvider =
+    NotifierProvider.autoDispose<SearchQueryNotifier, String>(
+  SearchQueryNotifier.new,
+);
+
 final ordersListProvider =
     FutureProvider.autoDispose<List<WorkOrder>>((ref) async {
   final filter = ref.watch(selectedStatusFilterProvider);
-  return ref.watch(ordersRepositoryProvider).getOrders(statusFilter: filter);
+  final query = ref.watch(orderSearchQueryProvider).trim().toLowerCase();
+  final orders =
+      await ref.watch(ordersRepositoryProvider).getOrders(statusFilter: filter);
+
+  if (query.isEmpty) return orders;
+  return orders
+      .where(
+        (o) =>
+            o.title.toLowerCase().contains(query) ||
+            o.location.toLowerCase().contains(query),
+      )
+      .toList();
 });
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
+
+  String _relativeAge(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'ahora';
+    if (diff.inMinutes < 60) return 'hace ${diff.inMinutes} min';
+    if (diff.inHours < 24) return 'hace ${diff.inHours} h';
+    return 'hace ${diff.inDays} d';
+  }
 
   void _refreshAll(WidgetRef ref) {
     ref.invalidate(myProfileProvider);
@@ -336,6 +367,17 @@ class HomeScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
+                TextField(
+                  onChanged: (v) =>
+                      ref.read(orderSearchQueryProvider.notifier).setQuery(v),
+                  decoration: const InputDecoration(
+                    hintText: 'Buscar por título o ubicación...',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -398,6 +440,8 @@ class HomeScreen extends ConsumerWidget {
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
                         final order = orders[index];
+                        final isCritical =
+                            order.priority == OrderPriority.critical;
                         return Card(
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
@@ -427,7 +471,7 @@ class HomeScreen extends ConsumerWidget {
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
-                                              order.location,
+                                              '${order.location} · ${_relativeAge(order.createdAt)}',
                                               style: theme.textTheme.bodySmall
                                                   ?.copyWith(
                                                 color: theme.colorScheme
@@ -486,6 +530,12 @@ class HomeScreen extends ConsumerWidget {
                                       Chip(
                                         label: Text(
                                           'Prioridad: ${order.priority.label}',
+                                          style: isCritical
+                                              ? TextStyle(
+                                                  color: theme.colorScheme.error,
+                                                  fontWeight: FontWeight.bold,
+                                                )
+                                              : null,
                                         ),
                                       ),
                                       Chip(
