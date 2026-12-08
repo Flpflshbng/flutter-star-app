@@ -4,6 +4,7 @@ import 'package:flutter_star_app/features/auth/data/auth_repository.dart';
 import 'package:flutter_star_app/features/orders/data/orders_repository.dart';
 import 'package:flutter_star_app/features/orders/domain/dashboard_metrics.dart';
 import 'package:flutter_star_app/features/orders/domain/work_order.dart';
+import 'package:go_router/go_router.dart';
 
 final myProfileProvider = FutureProvider.autoDispose<UserProfile?>((ref) {
   return ref.watch(authRepositoryProvider).getMyProfile();
@@ -398,97 +399,104 @@ class HomeScreen extends ConsumerWidget {
                       itemBuilder: (context, index) {
                         final order = orders[index];
                         return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            order.title,
-                                            style: theme.textTheme.titleMedium
-                                                ?.copyWith(
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            order.location,
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                              color: theme.colorScheme
-                                                  .onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    DropdownButton<OrderStatus>(
-                                      value: order.status,
-                                      items: OrderStatus.values
-                                          .map(
-                                            (s) => DropdownMenuItem(
-                                              value: s,
-                                              child: Text(s.label),
-                                            ),
-                                          )
-                                          .toList(),
-                                      onChanged: (newStatus) async {
-                                        if (newStatus == null ||
-                                            newStatus == order.status) {
-                                          return;
-                                        }
-                                        try {
-                                          await ref
-                                              .read(ordersRepositoryProvider)
-                                              .updateOrderStatus(
-                                                orderId: order.id,
-                                                newStatus: newStatus,
-                                              );
-                                          _refreshAll(ref);
-                                        } catch (e) {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  'No se pudo actualizar estado: $e',
-                                                ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => context.push(
+                              '/orders/${order.id}',
+                              extra: order,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              order.title,
+                                              style: theme.textTheme.titleMedium
+                                                  ?.copyWith(
+                                                fontWeight: FontWeight.bold,
                                               ),
-                                            );
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              order.location,
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                color: theme.colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      DropdownButton<OrderStatus>(
+                                        value: order.status,
+                                        items: OrderStatus.values
+                                            .map(
+                                              (s) => DropdownMenuItem(
+                                                value: s,
+                                                child: Text(s.label),
+                                              ),
+                                            )
+                                            .toList(),
+                                        onChanged: (newStatus) async {
+                                          if (newStatus == null ||
+                                              newStatus == order.status) {
+                                            return;
                                           }
-                                        }
-                                      },
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Text(order.description),
-                                const SizedBox(height: 12),
-                                Wrap(
-                                  spacing: 8,
-                                  children: [
-                                    Chip(
-                                      label: Text(
-                                        'Prioridad: ${order.priority.label}',
+                                          try {
+                                            await ref
+                                                .read(ordersRepositoryProvider)
+                                                .updateOrderStatus(
+                                                  orderId: order.id,
+                                                  newStatus: newStatus,
+                                                );
+                                            _refreshAll(ref);
+                                          } catch (e) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'No se pudo actualizar estado: $e',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          }
+                                        },
                                       ),
-                                    ),
-                                    Chip(
-                                      label: Text(
-                                        'Estado: ${order.status.label}',
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(order.description),
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      Chip(
+                                        label: Text(
+                                          'Prioridad: ${order.priority.label}',
+                                        ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                      Chip(
+                                        label: Text(
+                                          'Estado: ${order.status.label}',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         );
