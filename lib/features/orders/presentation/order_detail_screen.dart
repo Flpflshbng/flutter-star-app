@@ -33,79 +33,25 @@ class OrderComment {
 class OrderAttachment {
   const OrderAttachment({
     required this.id,
-    required this.orderId,
     required this.fileName,
     required this.mimeType,
     required this.sizeBytes,
-    required this.createdAt,
   });
 
   final String id;
-  final String orderId;
   final String fileName;
   final String mimeType;
   final int sizeBytes;
-  final DateTime createdAt;
-
-  String get formattedSize {
-    if (sizeBytes < 1024) return '$sizeBytes B';
-    final kb = sizeBytes / 1024;
-    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
-    final mb = kb / 1024;
-    return '${mb.toStringAsFixed(2)} MB';
-  }
 
   factory OrderAttachment.fromJson(Map<String, dynamic> json) {
-    final rawSize = json['size_bytes'];
-    final parsedSize = rawSize is int
-        ? rawSize
-        : rawSize is num
-            ? rawSize.toInt()
-            : int.tryParse(rawSize?.toString() ?? '') ?? 0;
-
     return OrderAttachment(
       id: json['id']?.toString() ?? '',
-      orderId: json['order_id']?.toString() ?? '',
-      fileName: json['file_name']?.toString() ?? 'archivo',
-      mimeType: json['mime_type']?.toString() ?? 'application/octet-stream',
-      sizeBytes: parsedSize,
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ??
-          DateTime.now(),
+      fileName: json['file_name']?.toString() ?? '',
+      mimeType: json['mime_type']?.toString() ?? '',
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
     );
   }
 }
-
-final orderCommentsStreamProvider =
-    StreamProvider.autoDispose.family<List<OrderComment>, String>((ref, orderId) {
-  final client = ref.watch(supabaseClientProvider);
-  return client
-      .from('order_comments')
-      .stream(primaryKey: ['id'])
-      .eq('order_id', orderId)
-      .order('created_at', ascending: true)
-      .map(
-        (rows) => rows
-            .map((row) => OrderComment.fromJson(Map<String, dynamic>.from(row)))
-            .toList(),
-      );
-});
-
-final orderAttachmentsProvider =
-    FutureProvider.autoDispose.family<List<OrderAttachment>, String>(
-        (ref, orderId) async {
-  final client = ref.watch(supabaseClientProvider);
-  final rows = await client
-      .from('order_attachments')
-      .select()
-      .eq('order_id', orderId)
-      .order('created_at', ascending: false);
-
-  return (rows as List)
-      .map(
-        (row) => OrderAttachment.fromJson(Map<String, dynamic>.from(row as Map)),
-      )
-      .toList();
-});
 
 class OrderDetailScreen extends ConsumerStatefulWidget {
   const OrderDetailScreen({
@@ -121,12 +67,81 @@ class OrderDetailScreen extends ConsumerStatefulWidget {
 
 class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   final _commentCtrl = TextEditingController();
+  late final Stream<List<OrderComment>> _commentsStream;
+  late final Future<List<OrderAttachment>> _attachmentsFuture;
+  Map<String, String> _profilesMap = const {};
   bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final client = ref.read(supabaseClientProvider);
+
+    _commentsStream = client
+        .from('order_comments')
+        .stream(primaryKey: ['id'])
+        .eq('order_id', widget.order.id)
+        .order('created_at', ascending: true)
+        .map(
+          (rows) => rows
+              .map((row) => OrderComment.fromJson(Map<String, dynamic>.from(row)))
+              .toList(),
+        );
+
+    _attachmentsFuture = client
+        .from('order_attachments')
+        .select('id, file_name, mime_type, size_bytes')
+        .eq('order_id', widget.order.id)
+        .order('created_at', ascending: true)
+        .then(
+          (rows) => (rows as List)
+              .map(
+                (r) => OrderAttachment.fromJson(Map<String, dynamic>.from(r as Map)),
+              )
+              .toList(),
+        );
+
+    _loadProfiles();
+  }
+
+  Future<void> _loadProfiles() async {
+    try {
+      final client = ref.read(supabaseClientProvider);
+      final rows = await client.from('profiles').select('id, full_name');
+      final map = <String, String>{};
+      for (final row in (rows as List)) {
+        final m = Map<String, dynamic>.from(row as Map);
+        final id = m['id']?.toString() ?? '';
+        final name = m['full_name']?.toString() ?? '';
+        if (id.isNotEmpty && name.isNotEmpty) {
+          map[id] = name;
+        }
+      }
+      if (mounted) {
+        setState(() => _profilesMap = map);
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
     _commentCtrl.dispose();
     super.dispose();
+  }
+
+  String _formatDate(DateTime dt) {
+    final local = dt.toLocal();
+    final d = local.day.toString().padLeft(2, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final h = local.hour.toString().padLeft(2, '0');
+    final min = local.minute.toString().padLeft(2, '0');
+    return '$d/$m/${local.year} $h:$min';
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   Future<void> _sendComment() async {
@@ -158,24 +173,12 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final commentsAsync =
-        ref.watch(orderCommentsStreamProvider(widget.order.id));
-    final attachmentsAsync =
-        ref.watch(orderAttachmentsProvider(widget.order.id));
     final theme = Theme.of(context);
     final order = widget.order;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Detalle de Orden'),
-        actions: [
-          IconButton(
-            tooltip: 'Actualizar evidencias',
-            icon: const Icon(Icons.refresh),
-            onPressed: () =>
-                ref.invalidate(orderAttachmentsProvider(widget.order.id)),
-          ),
-        ],
       ),
       body: Center(
         child: ConstrainedBox(
@@ -199,11 +202,21 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                               ),
                             ),
                             const SizedBox(height: 6),
-                            Text(
-                              order.location,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.location_on_outlined,
+                                  size: 16,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  order.location,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 14),
                             Text(order.description),
@@ -214,13 +227,17 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                               children: [
                                 Chip(label: Text('Estado: ${order.status.label}')),
                                 Chip(
-                                  label:
-                                      Text('Prioridad: ${order.priority.label}'),
+                                  label: Text('Prioridad: ${order.priority.label}'),
+                                ),
+                                Chip(
+                                  label: Text(
+                                    'Creada: ${_formatDate(order.createdAt)}',
+                                  ),
                                 ),
                                 if (order.resolvedAt != null)
                                   Chip(
                                     label: Text(
-                                      'Resuelta: ${order.resolvedAt!.toLocal()}',
+                                      'Resuelta: ${_formatDate(order.resolvedAt!)}',
                                     ),
                                   ),
                               ],
@@ -229,55 +246,43 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 20),
-                    Text(
-                      'Evidencias Registradas',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    attachmentsAsync.when(
-                      loading: () => const LinearProgressIndicator(),
-                      error: (error, _) => Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Text('Evidencias no disponibles: $error'),
-                        ),
-                      ),
-                      data: (items) {
-                        if (items.isEmpty) {
-                          return const Card(
-                            child: Padding(
-                              padding: EdgeInsets.all(14),
-                              child: Text('Sin evidencias adjuntas en esta orden.'),
-                            ),
-                          );
-                        }
+                    const SizedBox(height: 16),
+                    FutureBuilder<List<OrderAttachment>>(
+                      future: _attachmentsFuture,
+                      builder: (context, snapshot) {
+                        final attachments = snapshot.data ?? const [];
+                        if (attachments.isEmpty) return const SizedBox.shrink();
                         return Column(
-                          children: items
-                              .map(
-                                (att) => Card(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  child: ListTile(
-                                    leading: Icon(
-                                      att.mimeType.startsWith('image/')
-                                          ? Icons.image_outlined
-                                          : Icons.description_outlined,
-                                    ),
-                                    title: Text(att.fileName),
-                                    subtitle: Text(
-                                      '${att.mimeType} · ${att.formattedSize}',
-                                      style: theme.textTheme.bodySmall,
-                                    ),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Evidencias Adjuntas (${attachments.length})',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            ...attachments.map(
+                              (att) => Card(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                child: ListTile(
+                                  leading: Icon(
+                                    att.mimeType.startsWith('image/')
+                                        ? Icons.image_outlined
+                                        : Icons.picture_as_pdf_outlined,
+                                  ),
+                                  title: Text(att.fileName),
+                                  subtitle: Text(
+                                    '${att.mimeType} · ${_formatSize(att.sizeBytes)}',
                                   ),
                                 ),
-                              )
-                              .toList(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                         );
                       },
                     ),
-                    const SizedBox(height: 20),
                     Text(
                       'Bitácora en Tiempo Real',
                       style: theme.textTheme.titleMedium?.copyWith(
@@ -285,26 +290,32 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    commentsAsync.when(
-                      loading: () => const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(20),
-                          child: CircularProgressIndicator(),
-                        ),
-                      ),
-                      error: (error, _) => Card(
-                        color: theme.colorScheme.errorContainer,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Text(
-                            'Error en bitácora: $error',
-                            style: TextStyle(
-                              color: theme.colorScheme.onErrorContainer,
+                    StreamBuilder<List<OrderComment>>(
+                      stream: _commentsStream,
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return Card(
+                            color: theme.colorScheme.errorContainer,
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Text(
+                                'Error en bitácora: ${snapshot.error}',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onErrorContainer,
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ),
-                      data: (comments) {
+                          );
+                        }
+                        if (!snapshot.hasData) {
+                          return const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(20),
+                              child: CircularProgressIndicator(),
+                            ),
+                          );
+                        }
+                        final comments = snapshot.data!;
                         if (comments.isEmpty) {
                           return const Card(
                             child: Padding(
@@ -314,21 +325,34 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                           );
                         }
                         return Column(
-                          children: comments
-                              .map(
-                                (c) => Card(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  child: ListTile(
-                                    leading: const Icon(Icons.chat_bubble_outline),
-                                    title: Text(c.body),
-                                    subtitle: Text(
-                                      c.createdAt.toLocal().toString(),
-                                      style: theme.textTheme.bodySmall,
-                                    ),
+                          children: comments.map((c) {
+                            final authorName =
+                                _profilesMap[c.authorId] ?? 'Usuario en terreno';
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  child: Text(
+                                    authorName.characters.first.toUpperCase(),
                                   ),
                                 ),
-                              )
-                              .toList(),
+                                title: Text(
+                                  authorName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(c.body),
+                                ),
+                                trailing: Text(
+                                  _formatDate(c.createdAt),
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                            );
+                          }).toList(),
                         );
                       },
                     ),

@@ -27,50 +27,37 @@ final selectedStatusFilterProvider =
   StatusFilterNotifier.new,
 );
 
-class SearchQueryNotifier extends Notifier<String> {
-  @override
-  String build() => '';
-
-  void setQuery(String value) => state = value;
-}
-
-final orderSearchQueryProvider =
-    NotifierProvider.autoDispose<SearchQueryNotifier, String>(
-  SearchQueryNotifier.new,
-);
-
 final ordersListProvider =
     FutureProvider.autoDispose<List<WorkOrder>>((ref) async {
   final filter = ref.watch(selectedStatusFilterProvider);
-  final query = ref.watch(orderSearchQueryProvider).trim().toLowerCase();
-  final orders =
-      await ref.watch(ordersRepositoryProvider).getOrders(statusFilter: filter);
-
-  if (query.isEmpty) return orders;
-  return orders
-      .where(
-        (o) =>
-            o.title.toLowerCase().contains(query) ||
-            o.location.toLowerCase().contains(query),
-      )
-      .toList();
+  return ref.watch(ordersRepositoryProvider).getOrders(statusFilter: filter);
 });
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
-  String _relativeAge(DateTime dt) {
-    final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1) return 'ahora';
-    if (diff.inMinutes < 60) return 'hace ${diff.inMinutes} min';
-    if (diff.inHours < 24) return 'hace ${diff.inHours} h';
-    return 'hace ${diff.inDays} d';
-  }
-
   void _refreshAll(WidgetRef ref) {
     ref.invalidate(myProfileProvider);
     ref.invalidate(dashboardMetricsProvider);
     ref.invalidate(ordersListProvider);
+  }
+
+  Color _priorityColor(OrderPriority priority, ThemeData theme) {
+    return switch (priority) {
+      OrderPriority.critical => theme.colorScheme.error,
+      OrderPriority.high => Colors.orange.shade800,
+      OrderPriority.medium => theme.colorScheme.primary,
+      OrderPriority.low => theme.colorScheme.outline,
+    };
+  }
+
+  Color _statusColor(OrderStatus status, ThemeData theme) {
+    return switch (status) {
+      OrderStatus.open => Colors.blue.shade700,
+      OrderStatus.inProgress => Colors.amber.shade800,
+      OrderStatus.resolved => Colors.green.shade700,
+      OrderStatus.closed => theme.colorScheme.outline,
+    };
   }
 
   Future<void> _openCreateOrderDialog(
@@ -367,17 +354,6 @@ class HomeScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  onChanged: (v) =>
-                      ref.read(orderSearchQueryProvider.notifier).setQuery(v),
-                  decoration: const InputDecoration(
-                    hintText: 'Buscar por título o ubicación...',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -440,8 +416,9 @@ class HomeScreen extends ConsumerWidget {
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
                         final order = orders[index];
-                        final isCritical =
-                            order.priority == OrderPriority.critical;
+                        final pColor = _priorityColor(order.priority, theme);
+                        final sColor = _statusColor(order.status, theme);
+
                         return Card(
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
@@ -471,7 +448,7 @@ class HomeScreen extends ConsumerWidget {
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
-                                              '${order.location} · ${_relativeAge(order.createdAt)}',
+                                              order.location,
                                               style: theme.textTheme.bodySmall
                                                   ?.copyWith(
                                                 color: theme.colorScheme
@@ -524,23 +501,32 @@ class HomeScreen extends ConsumerWidget {
                                   const SizedBox(height: 8),
                                   Text(order.description),
                                   const SizedBox(height: 12),
-                                  Wrap(
-                                    spacing: 8,
+                                  Row(
                                     children: [
-                                      Chip(
-                                        label: Text(
-                                          'Prioridad: ${order.priority.label}',
-                                          style: isCritical
-                                              ? TextStyle(
-                                                  color: theme.colorScheme.error,
-                                                  fontWeight: FontWeight.bold,
-                                                )
-                                              : null,
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 8,
+                                          runSpacing: 6,
+                                          children: [
+                                            _Badge(
+                                              label:
+                                                  'Prioridad: ${order.priority.label}',
+                                              color: pColor,
+                                            ),
+                                            _Badge(
+                                              label:
+                                                  'Estado: ${order.status.label}',
+                                              color: sColor,
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      Chip(
-                                        label: Text(
-                                          'Estado: ${order.status.label}',
+                                      Text(
+                                        'Ver bitácora →',
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                          color: theme.colorScheme.primary,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
                                     ],
@@ -557,6 +543,36 @@ class HomeScreen extends ConsumerWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
