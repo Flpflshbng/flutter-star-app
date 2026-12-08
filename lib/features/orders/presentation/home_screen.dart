@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_star_app/features/auth/data/auth_repository.dart';
 import 'package:flutter_star_app/features/orders/data/orders_repository.dart';
 import 'package:flutter_star_app/features/orders/domain/dashboard_metrics.dart';
+import 'package:flutter_star_app/features/orders/domain/work_order.dart';
 
 final myProfileProvider = FutureProvider.autoDispose<UserProfile?>((ref) {
   return ref.watch(authRepositoryProvider).getMyProfile();
@@ -13,13 +14,165 @@ final dashboardMetricsProvider =
   return ref.watch(ordersRepositoryProvider).getDashboardMetrics();
 });
 
+class StatusFilterNotifier extends Notifier<OrderStatus?> {
+  @override
+  OrderStatus? build() => null;
+
+  void setFilter(OrderStatus? value) => state = value;
+}
+
+final selectedStatusFilterProvider =
+    NotifierProvider.autoDispose<StatusFilterNotifier, OrderStatus?>(
+  StatusFilterNotifier.new,
+);
+
+final ordersListProvider =
+    FutureProvider.autoDispose<List<WorkOrder>>((ref) async {
+  final filter = ref.watch(selectedStatusFilterProvider);
+  return ref.watch(ordersRepositoryProvider).getOrders(statusFilter: filter);
+});
+
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
+
+  void _refreshAll(WidgetRef ref) {
+    ref.invalidate(myProfileProvider);
+    ref.invalidate(dashboardMetricsProvider);
+    ref.invalidate(ordersListProvider);
+  }
+
+  Future<void> _openCreateOrderDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final locCtrl = TextEditingController();
+    var selectedPriority = OrderPriority.medium;
+    final formKey = GlobalKey<FormState>();
+
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Nueva Orden en Terreno'),
+              content: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextFormField(
+                        controller: titleCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Título',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) {
+                          final t = v?.trim() ?? '';
+                          if (t.length < 3) return 'Mínimo 3 caracteres';
+                          if (t.length > 120) return 'Máximo 120 caracteres';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: locCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Ubicación / Sector',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) => (v?.trim().length ?? 0) < 2
+                            ? 'Ingresa la ubicación'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: descCtrl,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'Descripción de la incidencia',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) => (v?.trim().length ?? 0) < 5
+                            ? 'Mínimo 5 caracteres'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<OrderPriority>(
+                        initialValue: selectedPriority,
+                        decoration: const InputDecoration(
+                          labelText: 'Prioridad',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: OrderPriority.values
+                            .map(
+                              (p) => DropdownMenuItem(
+                                value: p,
+                                child: Text(p.label),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setDialogState(() => selectedPriority = val);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    if (!formKey.currentState!.validate()) return;
+                    try {
+                      await ref.read(ordersRepositoryProvider).createOrder(
+                            title: titleCtrl.text,
+                            description: descCtrl.text,
+                            location: locCtrl.text,
+                            priority: selectedPriority,
+                          );
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(content: Text('Error al crear: $e')),
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('Guardar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    titleCtrl.dispose();
+    descCtrl.dispose();
+    locCtrl.dispose();
+
+    if (created == true) {
+      _refreshAll(ref);
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(myProfileProvider);
     final metricsAsync = ref.watch(dashboardMetricsProvider);
+    final ordersAsync = ref.watch(ordersListProvider);
+    final selectedFilter = ref.watch(selectedStatusFilterProvider);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -27,12 +180,9 @@ class HomeScreen extends ConsumerWidget {
         title: const Text('Órdenes en Terreno'),
         actions: [
           IconButton(
-            tooltip: 'Actualizar métricas',
+            tooltip: 'Actualizar todo',
             icon: const Icon(Icons.refresh),
-            onPressed: () {
-              ref.invalidate(dashboardMetricsProvider);
-              ref.invalidate(myProfileProvider);
-            },
+            onPressed: () => _refreshAll(ref),
           ),
           IconButton(
             tooltip: 'Cerrar sesión',
@@ -43,8 +193,13 @@ class HomeScreen extends ConsumerWidget {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openCreateOrderDialog(context, ref),
+        icon: const Icon(Icons.add),
+        label: const Text('Nueva orden'),
+      ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
@@ -85,8 +240,8 @@ class HomeScreen extends ConsumerWidget {
                         ),
                         subtitle: Text(
                           profile.isSupervisor
-                              ? 'Rol: Supervisor · Acceso global'
-                              : 'Rol: Técnico · Órdenes asignadas/propias',
+                              ? 'Rol: Supervisor · Acceso global (RLS activo)'
+                              : 'Rol: Técnico · Órdenes asignadas o creadas (RLS activo)',
                         ),
                       ),
                     );
@@ -103,7 +258,7 @@ class HomeScreen extends ConsumerWidget {
                 metricsAsync.when(
                   loading: () => const Center(
                     child: Padding(
-                      padding: EdgeInsets.all(32),
+                      padding: EdgeInsets.all(24),
                       child: CircularProgressIndicator(),
                     ),
                   ),
@@ -161,6 +316,185 @@ class HomeScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 28),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Órdenes de Trabajo',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    ordersAsync.when(
+                      data: (list) => Chip(label: Text('${list.length} visibles')),
+                      loading: () => const SizedBox.shrink(),
+                      error: (_, __) => const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Todas'),
+                      selected: selectedFilter == null,
+                      onSelected: (_) => ref
+                          .read(selectedStatusFilterProvider.notifier)
+                          .setFilter(null),
+                    ),
+                    ...OrderStatus.values.map(
+                      (st) => ChoiceChip(
+                        label: Text(st.label),
+                        selected: selectedFilter == st,
+                        onSelected: (_) => ref
+                            .read(selectedStatusFilterProvider.notifier)
+                            .setFilter(st),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ordersAsync.when(
+                  loading: () => const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator(),
+                    ),
+                  ),
+                  error: (error, _) => Card(
+                    color: theme.colorScheme.errorContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        'Error al cargar órdenes: $error',
+                        style: TextStyle(
+                          color: theme.colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ),
+                  data: (orders) {
+                    if (orders.isEmpty) {
+                      return const Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'No hay órdenes visibles para este filtro o rol.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      );
+                    }
+
+                    return ListView.separated(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: orders.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final order = orders[index];
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            order.title,
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            order.location,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: theme.colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    DropdownButton<OrderStatus>(
+                                      value: order.status,
+                                      items: OrderStatus.values
+                                          .map(
+                                            (s) => DropdownMenuItem(
+                                              value: s,
+                                              child: Text(s.label),
+                                            ),
+                                          )
+                                          .toList(),
+                                      onChanged: (newStatus) async {
+                                        if (newStatus == null ||
+                                            newStatus == order.status) {
+                                          return;
+                                        }
+                                        try {
+                                          await ref
+                                              .read(ordersRepositoryProvider)
+                                              .updateOrderStatus(
+                                                orderId: order.id,
+                                                newStatus: newStatus,
+                                              );
+                                          _refreshAll(ref);
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'No se pudo actualizar estado: $e',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(order.description),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    Chip(
+                                      label: Text(
+                                        'Prioridad: ${order.priority.label}',
+                                      ),
+                                    ),
+                                    Chip(
+                                      label: Text(
+                                        'Estado: ${order.status.label}',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
               ],
             ),
